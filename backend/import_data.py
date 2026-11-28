@@ -1989,20 +1989,26 @@ def update_microscopy():
 
     uniprot_gene_mapping = all_df[['protein', 'protein_name']].drop_duplicates()
 
+    print(f"Found {len(uniprot_gene_mapping)} unique uniprot genes to process")
+    print(uniprot_gene_mapping)
+
     unique_proteins = set(all_df['protein'].values)
     print(f"Unique proteins in microscopy data: {len(unique_proteins)}")
 
-    for uniprot, gene in uniprot_gene_mapping.to_dict(orient='records'):
+    for unique_pair in uniprot_gene_mapping.to_dict(orient='records'):
+        uniprot = unique_pair['protein']
+        gene = unique_pair['protein_name']
         df = all_df[(all_df['protein'] == uniprot) & (all_df['protein_name'] == gene)].copy(deep=True)
+        print(f"Found {len(df)} microscopy records to process for gene={gene} and uniprot={uniprot}")
         cell_index_lookup = dict()
         for row in df.to_dict(orient='records'):
-            print(f"Processing microscopy for : uniprot = {row['protein']}, gene = {row['gene']}")
+            print(f"Processing microscopy for : uniprot = {row['protein']}, gene = {row['protein_name']}")
             if len(ProteinTF.objects.filter(UNIPROT = row['protein'])) == 0:
                 print(f"Protein with UNIPROT {row['protein']} does not exist. Skipped.")
                 continue
 
             uniprot = row['protein']
-            gene = row['gene']
+            gene = row['protein_name']
 
             channels    = json.loads(row['channels'])
 
