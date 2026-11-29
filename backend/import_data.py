@@ -38,6 +38,42 @@ else:
     cache_folder = '.cache'
 
 
+jaspar_group_map = {
+    7227: {
+        "taxon_name": "Insecta",
+        "api_name": "insects"
+    },
+    8355: {
+        "taxon_name": "Vertebrata",
+        "api_name": "vertebrates"
+    },
+    9031: {
+        "taxon_name": "Vertebrata",
+        "api_name": "vertebrates"
+    },
+    9606: {
+        "taxon_name": "Vertebrata",
+        "api_name": "vertebrates"
+    },
+    9986: {
+        "taxon_name": "Vertebrata",
+        "api_name": "vertebrates"
+    },
+    10090: {
+        "taxon_name": "Vertebrata",
+        "api_name": "vertebrates"
+    },
+    10116: {
+        "taxon_name": "Vertebrata",
+        "api_name": "vertebrates"
+    },
+    10117: {
+        "taxon_name": "Vertebrata",
+        "api_name": "vertebrates"
+    }
+}
+
+
 def slugify(value, allow_unicode=False):
     """
     Convert to ASCII if 'allow_unicode' is False. Convert spaces to hyphens.
@@ -77,17 +113,6 @@ def load_dataframe_from_excel(file, sheet_name, dtype=None):
     return df    
 
 def import_organisms():
-
-    jaspar_group_map = {
-        7227: "Insecta",
-        8355: "Vertebrata",
-        9031: "Vertebrata",
-        9606: "Vertebrata",
-        9986: "Vertebrata",
-        10090: "Vertebrata",
-        10116: "Vertebrata",
-        10117: "Vertebrata",
-    }
 
     # Get all unique taxonomy ids from master_proteins, repeats sheets, ENR file, Qscore file, and proteomics sheet
 
@@ -149,7 +174,7 @@ def import_organisms():
         else:
             print(f"Processing organism taxonomy {taxonomy_id}, type = {type(taxonomy_id)}")
             print(f"jaspar_group_map = {jaspar_group_map}")
-            taxonomy_group = jaspar_group_map[taxonomy_id]
+            taxonomy_group = jaspar_group_map[taxonomy_id]['api_name']
             item = Organism(id=taxonomy_id, taxonomy_group=taxonomy_group)
             print(f"Saving organism taxonomy {taxonomy_id} to db.")
             item.save()
@@ -163,19 +188,10 @@ def get_obj_if_exists(model, **kwargs):
     return obj
 
 
-def fix_organisms():
-    jaspar_group_map = {
-        7227: "insects",
-        8355: "vertebrates",
-        9031: "vertebrates",
-        9606: "vertebrates",
-        9986: "vertebrates",
-        10090: "vertebrates",
-        10116: "vertebrates",
-        10117: "vertebrates",
-    }
+def update_organism_taxonomy_groups():
+
     for org in Organism.objects.all():
-        taxonomy_group = jaspar_group_map[org.id]
+        taxonomy_group = jaspar_group_map[org.id]['api_name']
         print(f"Updating Organism.taxonomy_group to {taxonomy_group}")
         org.taxonomy_group = taxonomy_group
         org.save()
@@ -677,7 +693,7 @@ def get_jaspar_ids(gene, tax_group, use_cache):
         # If not found in cache then try loading from the url
         if use_cache:
             if os.path.exists(cache_file):
-                print(f"Loading jaspar data from cache")
+                print(f"Loading jaspar data from cache file {cache_file}")
                 with open(cache_file, 'r') as stream:
                     jaspar_json = json.load(stream)
 
@@ -2181,15 +2197,19 @@ def create_or_update_motif_from_enr_file():
         #     index += 1        
     
 
-def fix_protein_jaspars():
+def update_protein_jaspars():
     proteins = ProteinTF.objects.all()
     for protein in proteins:
+        if protein.jaspar:
+            print(f"Protein {protein.gene} for organism {protein.parent_organism.id} already contains Jaspar {protein.jaspar}")
+            continue
         # Taxonomy id
         tax_group = protein.parent_organism.taxonomy_group
-        if tax_group != 'vertebrates':
-            jasper_ids = get_jaspar_ids(protein.gene, tax_group=tax_group, use_cache=True)
-            protein.jaspar = jasper_ids
-            protein.save()
+        jasper_ids = get_jaspar_ids(protein.gene, tax_group=tax_group, use_cache=True)
+        protein.jaspar = jasper_ids
+        print(
+            f"Updating Jaspar for Protein {protein.gene} for organism {protein.parent_organism.id}: {protein.jaspar}")
+        protein.save()
 
 
 def create_user(username, email, password, is_staff=False, is_superuser=False):
@@ -2229,6 +2249,8 @@ def delete_user(username):
 def import_protein():
     import_protein_from_satellite_binders_database()
     import_protein_from_enr_and_qscore_files()
+    update_protein_jaspars()
+    update_PDB_from_uniprot()
 
 
 def delete_all_records():
@@ -2281,6 +2303,7 @@ def update():
     # STEP 1: Import Organisms
     print("ORGANISMS")
     import_organisms()
+    update_organism_taxonomy_groups()
 
     print("GENOME REFS")
     import_genome_references()
@@ -2297,9 +2320,6 @@ def update():
 
     print("PROTEIN")
     import_protein()
-    import_protein_from_satellite_binders_database()
-    import_protein_from_enr_and_qscore_files()
-    update_PDB_from_uniprot()
 
     # STEP 4: ProteinReference, ProteinComplex, Motif, Proteomics, Microscopy
     print("PROTEOMICS")
