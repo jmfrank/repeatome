@@ -32,6 +32,46 @@ from pyjaspar import jaspardb
 from django.contrib.auth import get_user_model
 
 
+if settings.IMPORT_CACHE_FOLDER:
+    cache_folder = settings.IMPORT_CACHE_FOLDER
+else:
+    cache_folder = '.cache'
+
+
+jaspar_group_map = {
+    7227: {
+        "taxon_name": "Insecta",
+        "api_name": "insects"
+    },
+    8355: {
+        "taxon_name": "Vertebrata",
+        "api_name": "vertebrates"
+    },
+    9031: {
+        "taxon_name": "Vertebrata",
+        "api_name": "vertebrates"
+    },
+    9606: {
+        "taxon_name": "Vertebrata",
+        "api_name": "vertebrates"
+    },
+    9986: {
+        "taxon_name": "Vertebrata",
+        "api_name": "vertebrates"
+    },
+    10090: {
+        "taxon_name": "Vertebrata",
+        "api_name": "vertebrates"
+    },
+    10116: {
+        "taxon_name": "Vertebrata",
+        "api_name": "vertebrates"
+    },
+    10117: {
+        "taxon_name": "Vertebrata",
+        "api_name": "vertebrates"
+    }
+}
 
 
 def slugify(value, allow_unicode=False):
@@ -74,17 +114,6 @@ def load_dataframe_from_excel(file, sheet_name, dtype=None):
 
 def import_organisms():
 
-    jaspar_group_map = {
-        7227: "Insecta",
-        8355: "Vertebrata",
-        9031: "Vertebrata",
-        9606: "Vertebrata",
-        9986: "Vertebrata",
-        10090: "Vertebrata",
-        10116: "Vertebrata",
-        10117: "Vertebrata",
-    }
-
     # Get all unique taxonomy ids from master_proteins, repeats sheets, ENR file, Qscore file, and proteomics sheet
 
     # Get all unique taxonomy ids from master_proteins and repeats sheets
@@ -126,8 +155,8 @@ def import_organisms():
                     print(f"Found new taxonomy id {clean_tax_id}")
                     taxonomy_ids.add(clean_tax_id)
 
-    # Remove duplicates
-    taxonomy_ids = set(taxonomy_ids)
+    # Remove duplicates and convert to integers
+    taxonomy_ids = [int(tax_id_str) for tax_id_str in set(taxonomy_ids)]
 
     #-----------------------------------------
     # Validation: Check if taxonomy ids are valid integers
@@ -143,7 +172,9 @@ def import_organisms():
         if existing_obj:
             print(f"Organism taxonomy {taxonomy_id} already exists. Skipped.")
         else:
-            taxonomy_group = jaspar_group_map[taxonomy_id]
+            print(f"Processing organism taxonomy {taxonomy_id}, type = {type(taxonomy_id)}")
+            print(f"jaspar_group_map = {jaspar_group_map}")
+            taxonomy_group = jaspar_group_map[taxonomy_id]['api_name']
             item = Organism(id=taxonomy_id, taxonomy_group=taxonomy_group)
             print(f"Saving organism taxonomy {taxonomy_id} to db.")
             item.save()
@@ -157,19 +188,10 @@ def get_obj_if_exists(model, **kwargs):
     return obj
 
 
-def fix_organisms():
-    jaspar_group_map = {
-        7227: "insects",
-        8355: "vertebrates",
-        9031: "vertebrates",
-        9606: "vertebrates",
-        9986: "vertebrates",
-        10090: "vertebrates",
-        10116: "vertebrates",
-        10117: "vertebrates",
-    }
+def update_organism_taxonomy_groups():
+
     for org in Organism.objects.all():
-        taxonomy_group = jaspar_group_map[org.id]
+        taxonomy_group = jaspar_group_map[org.id]['api_name']
         print(f"Updating Organism.taxonomy_group to {taxonomy_group}")
         org.taxonomy_group = taxonomy_group
         org.save()
@@ -494,26 +516,43 @@ def validate_repeats_in_enr_and_qscore_files():
 # 
 BASE_URL_ORTHO = "https://v9-1.orthodb.org"
 
-def get_og_for_gene(gene_query: str, level: int = 2759):
+def get_og_for_gene(gene_query: str, level: int = 2759, use_cache: bool = True):
     """
     Search OrthoDB for a gene and return its best matching OG id.
     gene_query: gene name, UniProt accession, Ensembl ID, etc.
     level: NCBI taxon ID for orthology level (default: Eukaryota)
     """
-    resp = requests.get(f"{BASE_URL_ORTHO}/search", params={
-        "query": gene_query,
-        "level": level,
-        "limit": 1,
-    })
-    resp.raise_for_status()
-    data = resp.json()
-    
-    if data.get("status") != "ok" or not data.get("data"):
-        return None
+    orthodb_cache_folder = f"{cache_folder}/orthodb"
+    if not os.path.exists(orthodb_cache_folder):
+        os.makedirs(orthodb_cache_folder)
+
+    file_name = f"{orthodb_cache_folder}/{gene_query}.json"
+    data = None
+    if use_cache:
+        if os.path.exists(file_name):
+            with open(file_name, 'r') as stream:
+                data = json.load(stream)
+            print(f"Found OrthoDB entry for {gene_query} in file {file_name}")
+
+    if not data:
+        resp = requests.get(f"{BASE_URL_ORTHO}/search", params={
+            "query": gene_query,
+            "level": level,
+            "limit": 1,
+        })
+        resp.raise_for_status()
+        data = resp.json()
+        if data.get("status") != "ok" or not data.get("data"):
+            return None
+
+        print(f"Saving OrthoDB entry for {gene_query} to file {file_name}")
+        with open(file_name, 'w') as stream:
+            json.dump(data, stream, indent=4)
     
     # data["data"] is a list of OG ids like ["2at2759", "15at2759", ...]
     return data["data"][0]
 
+# Never called
 def get_ortholog_gene_ids(og_id: str) -> list[str]:
     """
     Given an OG id, return all gene IDs (across all species) in that group.
@@ -539,18 +578,22 @@ def connect_repeats(level: int = 2759):
     for repeat in Repeat.objects.all():
         if not repeat.name:
             continue
+
+        if repeat.universal_id is not None:
+            print(f"Repeat {repeat.name} already has universal id (OG: {repeat.universal_id})")
+            continue
             
         og_id = get_og_for_gene(repeat.name, level=level)
         # time.sleep(0.5)
         
         if og_id is None:
-            print(f"No OG found for: {repeat.name}")
+            print(f"No OG found for Repeat: {repeat.name}")
             continue
         
         if og_id not in og_to_uuid:
             og_to_uuid[og_id] = shortuuid()
 
-        print(f"Assigning universal_id {og_to_uuid[og_id]} to Repeat{repeat.name} (OG: {og_id})")
+        print(f"Assigning universal_id {og_to_uuid[og_id]} to Repeat {repeat.name} (OG: {og_id})")
         repeat.universal_id = og_to_uuid[og_id]
         repeat.save()
 
@@ -560,12 +603,16 @@ def connect_proteins(level: int = 2759):
     for protein in ProteinTF.objects.all():
         if not protein.gene:
             continue
+
+        if protein.universal_id is not None:
+            print(f"Protein {protein.gene} already has universal id (OG: {protein.universal_id})")
+            continue
             
         og_id = get_og_for_gene(protein.UNIPROT, level=level)
         # time.sleep(0.5)
         
         if og_id is None:
-            print(f"No OG found for: {protein.UNIPROT}")
+            print(f"No OG found for Protein: {protein.UNIPROT}")
             continue
         
         if og_id not in og_to_uuid:
@@ -634,29 +681,28 @@ def load_jaspar_from_url(gene, tax_group, tax_id=9606):
 def get_jaspar_ids(gene, tax_group, use_cache):
         
         print(f"get_jaspar_ids: gene={gene}, tax_group={tax_group}")
-       
-        cache_folder = '.cache'
 
+        jaspar_cache_folder = f"{cache_folder}/jaspar"
+        if not os.path.exists(jaspar_cache_folder):
+            os.makedirs(jaspar_cache_folder)
+        
         jaspar_json = None
+        cache_file = f"{jaspar_cache_folder}/{slugify(f"{tax_group}-{gene}")}.json"
+
         # If use_cache then try to load from cache first
         # If not found in cache then try loading from the url
         if use_cache:
-            # cache_file = f"{cache_folder}/jaspar/{slugify(gene)}.json"
-            cache_file = f"{cache_folder}/jaspar/{slugify(f"{tax_group}-{gene}")}.json"
             if os.path.exists(cache_file):
-                print(f"Loading jaspar data from cache")
+                print(f"Loading jaspar data from cache file {cache_file}")
                 with open(cache_file, 'r') as stream:
                     jaspar_json = json.load(stream)
 
 
         if jaspar_json is None:
-            if not os.path.exists(cache_folder):
-                os.makedirs(cache_folder)
             print(f"Loading jaspar data from url")
             jaspar_json = load_jaspar_from_url(gene, tax_group)
             with open(cache_file, 'w') as stream:
                 json.dump(jaspar_json, stream, indent=2)
-
 
         jaspar_ids = [entry['matrix_id'] for entry in jaspar_json.get('results', [])]
         return jaspar_ids
@@ -664,12 +710,15 @@ def get_jaspar_ids(gene, tax_group, use_cache):
 
 def load_pubmed_data(ref_doi, use_cache=True):
 
-    cache_folder = '.cache/pubmed/'
+    pubmed_cache_folder = f"{cache_folder}/pubmed"
+    if not os.path.exists(pubmed_cache_folder):
+        os.makedirs(pubmed_cache_folder)
 
     pubmed_json = None
+    cache_file = f"{pubmed_cache_folder}/{slugify(ref_doi)}.json"
+
     # If use_cache then try to load from cache first
     # If not found in cache then try loading from the url
-    cache_file = f"{cache_folder}/{slugify(ref_doi)}.json"
     if use_cache:
         if os.path.exists(cache_file):
             print(f"Loading pubmed data from cache")
@@ -677,8 +726,6 @@ def load_pubmed_data(ref_doi, use_cache=True):
                 pubmed_json = json.load(stream)
 
     if not pubmed_json:
-        if not os.path.exists(cache_folder):
-            os.makedirs(cache_folder)
         print(f"Loading pubmed data from url")
         pubmed_json = Entrez.read(Entrez.esearch(db="pubmed", term=ref_doi))
         with open(cache_file, 'w') as stream:
@@ -1036,7 +1083,7 @@ def import_protein_from_satellite_binders_database():
 
         print(f"Processing row {count} out of {num_rows}: protein = {gene}, gene_type = {gene_type}")
 
-        existing_obj = get_obj_if_exists(ProteinTF, gene=row['gene'])
+        existing_obj = get_obj_if_exists(ProteinTF, gene=row['gene'], UNIPROT=row['uniprot'])
         if existing_obj:
             print(f"Protein {gene} already exists. Skipped.")
         else:
@@ -1059,7 +1106,7 @@ def import_refs():
             parent_organism_obj = get_organism_obj(parent_organism)
 
 
-        protein_obj = get_obj_if_exists(ProteinTF, gene=gene)
+        protein_obj = get_obj_if_exists(ProteinTF, gene=gene, UNIPROT=row['uniprot'])
 
         # Get References
         prim_ref = row['primary_reference']
@@ -1285,8 +1332,12 @@ def update_motif_repeat_has_enr_or_qscore():
 
 def get_proteomic_data(mapper, uniprot_id):
     print(f"get_proteomic_data: uniprot_id = {uniprot_id}")
-    proteomics_cache_folder = '.cache/proteomics'
+    proteomics_cache_folder = f"{cache_folder}/proteomics"
+    if not os.path.exists(proteomics_cache_folder):
+        os.makedirs(proteomics_cache_folder)
+
     cache_file = f"{proteomics_cache_folder}/{uniprot_id}.csv"
+
     if os.path.exists(cache_file):
         print(f"get_proteomic_data: loading proteomic data from cache: {cache_file}")
         result_df = pd.read_csv(cache_file, dtype=str)
@@ -1295,8 +1346,7 @@ def get_proteomic_data(mapper, uniprot_id):
             return result_df, []
    
     print(f"get_proteomic_data: loading proteomic data using ProtMapper for {uniprot_id}")
-    if not os.path.exists(proteomics_cache_folder):
-        os.makedirs(proteomics_cache_folder)
+
     # Use ProtMapper to get the data
     try:
         result_df, failed = mapper.get(ids=[uniprot_id], fields=['gene_primary', 'gene_names', 'xref_ensembl'])
@@ -1832,16 +1882,16 @@ def get_uniprot_to_pdb_or_ensembl_mapping_results(job_id):
 
 def get_uniprot_to_ensembl_mapping(uniprot_ids, use_cache=True):
 
-    cache_folder = '.cache/uniprot'
-
+    uniprot_cache_folder = f"{cache_folder}/uniprot"
+    if not os.path.exists(uniprot_cache_folder):
+        os.makedirs(uniprot_cache_folder)
+    
     lookup = dict()
-
     uniprot_ids_to_fetch = []
+
     if use_cache:
-        if not os.path.exists(cache_folder):
-            os.makedirs(cache_folder)
         for uniprot_id in uniprot_ids:
-            cache_file = f"{cache_folder}/{uniprot_id}_ensembl.json"
+            cache_file = f"{uniprot_cache_folder}/{uniprot_id}_ensembl.json"
             if os.path.exists(cache_file):
                 print(f"Loading UniProt to Ensembl mapping from cache: {cache_file}")
                 with open(cache_file, 'r') as stream:
@@ -1859,7 +1909,7 @@ def get_uniprot_to_ensembl_mapping(uniprot_ids, use_cache=True):
         new_results = get_uniprot_to_pdb_or_ensembl_mapping_results(job_id)
         for result in new_results:
             unipro_id = result['from']
-            cache_file = f"{cache_folder}/{unipro_id}_ensembl.json"
+            cache_file = f"{uniprot_cache_folder}/{unipro_id}_ensembl.json"
             with open(cache_file, 'w') as stream:
                 json.dump(result, stream, indent=2)
             lookup[unipro_id] = result
@@ -1869,16 +1919,16 @@ def get_uniprot_to_ensembl_mapping(uniprot_ids, use_cache=True):
 
 def get_uniprot_to_pdb_mapping(uniprot_ids, use_cache=True):
 
-    cache_folder = '.cache/uniprot'
-
+    uniprot_cache_folder = f"{cache_folder}/uniprot"
+    if not os.path.exists(uniprot_cache_folder):
+        os.makedirs(uniprot_cache_folder)
+    
     lookup = dict()
-
     uniprot_ids_to_fetch = []
+
     if use_cache:
-        if not os.path.exists(cache_folder):
-            os.makedirs(cache_folder)
         for uniprot_id in uniprot_ids:
-            cache_file = f"{cache_folder}/{uniprot_id}.json"
+            cache_file = f"{uniprot_cache_folder}/{uniprot_id}.json"
             if os.path.exists(cache_file):
                 print(f"Loading UniProt to PDB mapping from cache: {cache_file}")
                 with open(cache_file, 'r') as stream:
@@ -1896,7 +1946,7 @@ def get_uniprot_to_pdb_mapping(uniprot_ids, use_cache=True):
         new_results = get_uniprot_to_pdb_or_ensembl_mapping_results(job_id)
         for result in new_results:
             unipro_id = result['from']
-            cache_file = f"{cache_folder}/{unipro_id}.json"
+            cache_file = f"{uniprot_cache_folder}/{unipro_id}.json"
             with open(cache_file, 'w') as stream:
                 json.dump(result, stream, indent=2)
             lookup[unipro_id] = result
@@ -1955,20 +2005,26 @@ def update_microscopy():
 
     uniprot_gene_mapping = all_df[['protein', 'protein_name']].drop_duplicates()
 
+    print(f"Found {len(uniprot_gene_mapping)} unique uniprot genes to process")
+    print(uniprot_gene_mapping)
+
     unique_proteins = set(all_df['protein'].values)
     print(f"Unique proteins in microscopy data: {len(unique_proteins)}")
 
-    for uniprot, gene in uniprot_gene_mapping.to_dict(orient='records'):
+    for unique_pair in uniprot_gene_mapping.to_dict(orient='records'):
+        uniprot = unique_pair['protein']
+        gene = unique_pair['protein_name']
         df = all_df[(all_df['protein'] == uniprot) & (all_df['protein_name'] == gene)].copy(deep=True)
+        print(f"Found {len(df)} microscopy records to process for gene={gene} and uniprot={uniprot}")
         cell_index_lookup = dict()
         for row in df.to_dict(orient='records'):
-            print(f"Processing microscopy for : uniprot = {row['protein']}, gene = {row['gene']}")
+            print(f"Processing microscopy for : uniprot = {row['protein']}, gene = {row['protein_name']}")
             if len(ProteinTF.objects.filter(UNIPROT = row['protein'])) == 0:
                 print(f"Protein with UNIPROT {row['protein']} does not exist. Skipped.")
                 continue
 
             uniprot = row['protein']
-            gene = row['gene']
+            gene = row['protein_name']
 
             channels    = json.loads(row['channels'])
 
@@ -2141,15 +2197,19 @@ def create_or_update_motif_from_enr_file():
         #     index += 1        
     
 
-def fix_protein_jaspars():
+def update_protein_jaspars():
     proteins = ProteinTF.objects.all()
     for protein in proteins:
+        if protein.jaspar:
+            print(f"Protein {protein.gene} for organism {protein.parent_organism.id} already contains Jaspar {protein.jaspar}")
+            continue
         # Taxonomy id
         tax_group = protein.parent_organism.taxonomy_group
-        if tax_group != 'vertebrates':
-            jasper_ids = get_jaspar_ids(protein.gene, tax_group=tax_group, use_cache=True)
-            protein.jaspar = jasper_ids
-            protein.save()
+        jasper_ids = get_jaspar_ids(protein.gene, tax_group=tax_group, use_cache=True)
+        protein.jaspar = jasper_ids
+        print(
+            f"Updating Jaspar for Protein {protein.gene} for organism {protein.parent_organism.id}: {protein.jaspar}")
+        protein.save()
 
 
 def create_user(username, email, password, is_staff=False, is_superuser=False):
@@ -2189,6 +2249,8 @@ def delete_user(username):
 def import_protein():
     import_protein_from_satellite_binders_database()
     import_protein_from_enr_and_qscore_files()
+    update_protein_jaspars()
+    update_PDB_from_uniprot()
 
 
 def delete_all_records():
@@ -2241,8 +2303,9 @@ def update():
     # STEP 1: Import Organisms
     print("ORGANISMS")
     import_organisms()
+    update_organism_taxonomy_groups()
 
-    # print("GENOME REFS")
+    print("GENOME REFS")
     import_genome_references()
 
     # # STEP 2: Import Gene Families
@@ -2257,9 +2320,6 @@ def update():
 
     print("PROTEIN")
     import_protein()
-    import_protein_from_satellite_binders_database()
-    import_protein_from_enr_and_qscore_files()
-    update_PDB_from_uniprot()
 
     # STEP 4: ProteinReference, ProteinComplex, Motif, Proteomics, Microscopy
     print("PROTEOMICS")
@@ -2282,7 +2342,6 @@ def update():
 
     # STEP 5: MotifRepeat
     # validate_repeats_in_enr_and_qscore_files()
-    update_protein_repeat_from_repeat_families()
     update_motif_repeats()
 
 
