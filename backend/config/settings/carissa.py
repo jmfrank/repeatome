@@ -35,6 +35,7 @@ IMPORT_QSCORE_FILE = f"{IMPORT_DATA_FOLDER}/TFs_summary_Qscore.csv"
 IMPORT_PROTEOMICS_FILE = f"{IMPORT_DATA_FOLDER}/proteomics_data/proteomics_datasets.xlsx"
 # IMPORT_PROTEOMICS = f"{IMPORT_DATA_FOLDER}/HSat3_epithelial.csv"
 IMPORT_MICROSCOPY = f"{IMPORT_DATA_FOLDER}/repeatome_subimages_only_with_urls.csv"
+IMPORT_CACHE_FOLDER = f"{IMPORT_DATA_FOLDER}/cache"
 
 # .env file, should load only in development environment
 READ_DOT_ENV_FILE = env.bool("DJANGO_READ_DOT_ENV_FILE", default=False)
