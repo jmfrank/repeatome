@@ -112,18 +112,25 @@ export default function App() {
   const data = useMemo(() => {
     if (!dataset || Array.isArray(dataset)) return [];
 
-    return Object.entries(dataset).flatMap(([orgId, arr]) =>
-      (Array.isArray(arr) ? arr : []).map((d, i) => {
+    const byGlobalKey = new Map();
+    Object.entries(dataset).forEach(([orgId, arr]) => {
+      (Array.isArray(arr) ? arr : []).forEach((d, i) => {
         const safeKey = String(d.key || d.attributes?.label || `node_${i}`);
+        const globalKey = `${orgId}::${safeKey}`;
+        const rec = { ...d, key: safeKey, _orgId: String(orgId), _globalKey: globalKey };
 
-        return {
-          ...d,
-          key: safeKey,
-          _orgId: String(orgId),
-          _globalKey: `${orgId}::${safeKey}`,
-        };
-      })
-    );
+        const prev = byGlobalKey.get(globalKey);
+        // if a key repeats within an organism, keep the higher-enrichment record
+        if (
+          !prev ||
+          Number(rec.attributes?.enrichment || 0) > Number(prev.attributes?.enrichment || 0)
+        ) {
+          byGlobalKey.set(globalKey, rec);
+        }
+      });
+    });
+
+    return [...byGlobalKey.values()];
   }, [dataset]);
 
   const repeats = useMemo(
@@ -302,7 +309,7 @@ export default function App() {
 
   const searchableNodes = useMemo(() => {
     const visibleProteins = proteinsWithSat.filter(
-      (p) => Number(p.attributes?.enrichment || 0) >= threshold
+      (p) => p._satelliteglobalKey && Number(p.attributes?.enrichment || 0) >= threshold
     );
 
     return [...repeats, ...visibleProteins].map((n) => ({
@@ -422,9 +429,8 @@ export default function App() {
     const container = containerRef.current;
     if (!container) return;
 
-    const handleSettingsChange = () => {
-      setThreshold(Number(container.dataset.threshold || 0));
-    };
+    const handleSettingsChange = (e) =>
+      setThreshold(Number(e.detail?.threshold ?? container.dataset.threshold ?? 0));
 
     container.addEventListener("network-settings-change", handleSettingsChange);
 
@@ -1377,28 +1383,28 @@ export default function App() {
         {/* Proteins */}
         <g>
           {proteinsWithSat
-            .filter((p) => Number(p.attributes?.enrichment || 0) >= threshold)
+            .filter((p) => proteinPositions.has(p._globalKey))
             .map((p) => {
-            const pos = proteinPositions.get(p._globalKey) || { x: 0, y: 0 };
-            const size = Number(p.attributes?.size ?? 6);
-            const color = p.attributes?.color || "#9DD6FB";
-            const url = p.attributes?.url || null;
-            return (
-              <circle
-                key={p._globalKey}
-                cx={pos.x}
-                cy={pos.y}
-                r={size}
-                fill={color}
-                stroke={highlightedProteinKeys.has(p._globalKey) ? "#FFD700" : "none"}
-                strokeWidth={highlightedProteinKeys.has(p._globalKey) ? 3 : 0}
-                style={{ cursor: url ? "pointer" : "default" }}
-                onMouseEnter={() => setHover({ type: "protein", node: p })}
-                onMouseLeave={() => setHover(null)}
-                onClick={() => url && window.open(url, "_blank")}
-              />
-            );
-          })}
+              const pos = proteinPositions.get(p._globalKey);
+              const size = Number(p.attributes?.size ?? 6);
+              const color = p.attributes?.color || "#9DD6FB";
+              const url = p.attributes?.url || null;
+              return (
+                <circle
+                  key={p._globalKey}
+                  cx={pos.x}
+                  cy={pos.y}
+                  r={size}
+                  fill={color}
+                  stroke={highlightedProteinKeys.has(p._globalKey) ? "#FFD700" : "none"}
+                  strokeWidth={highlightedProteinKeys.has(p._globalKey) ? 3 : 0}
+                  style={{ cursor: url ? "pointer" : "default" }}
+                  onMouseEnter={() => setHover({ type: "protein", node: p })}
+                  onMouseLeave={() => setHover(null)}
+                  onClick={() => url && window.open(url, "_blank")}
+                />
+              );
+            })}
         </g>
       </svg>
 

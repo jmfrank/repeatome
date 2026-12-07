@@ -10,6 +10,7 @@ import {
 } from "d3-force";
 
 export default function App() {
+  console.log("App build marker A");
   // ---------- 1) Load JSON from data-network ----------
   const [dataset, setDataset] = useState(null);
 
@@ -79,7 +80,22 @@ export default function App() {
   }, []);
 
   // ---------- 2) Data split ----------
-  const data = useMemo(() => (Array.isArray(dataset) ? dataset : []), [dataset]);
+  // const data = useMemo(() => (Array.isArray(dataset) ? dataset : []), [dataset]);
+  const data = useMemo(() => {
+    const arr = Array.isArray(dataset) ? dataset : [];
+    const byKey = new Map();
+    for (const d of arr) {
+      const prev = byKey.get(d.key);
+      // keep the entry with the higher enrichment if a key repeats
+      if (
+        !prev ||
+        Number(d.attributes?.enrichment || 0) > Number(prev.attributes?.enrichment || 0)
+      ) {
+        byKey.set(d.key, d);
+      }
+    }
+    return [...byKey.values()];
+  }, [dataset]);
 
   const repeats = useMemo(
     () => data.filter((d) => d.attributes?.node_type === "repeat"),
@@ -201,9 +217,7 @@ export default function App() {
     const container = containerRef.current;
     if (!container) return;
 
-    const handleSettingsChange = () => {
-      setThreshold(Number(container.dataset.threshold || 0));
-    };
+    const handleSettingsChange = (e) => setThreshold(Number(e.detail?.threshold ?? container.dataset.threshold ?? 0));
 
     container.addEventListener("network-settings-change", handleSettingsChange);
 
@@ -222,7 +236,7 @@ export default function App() {
     }
 
     const visibleProteins = proteinsWithSat.filter(
-      (p) => Number(p.attributes?.enrichment || 0) >= threshold
+      (p) => p._satelliteKey && Number(p.attributes?.enrichment || 0) >= threshold
     );
 
     // Build a weighted satellite graph. An edge is stronger when two satellites
@@ -911,28 +925,30 @@ export default function App() {
         {/* Proteins */}
         <g>
           {proteinsWithSat
-            .filter((p) => Number(p.attributes?.enrichment || 0) >= threshold)
+            .filter((p) => proteinPositions.has(p.key))
             .map((p) => {
-            const pos = proteinPositions.get(p.key) || { x: 0, y: 0 };
-            const size = Number(p.attributes?.size ?? 6);
-            const color = p.attributes?.color || "#9DD6FB";
-            const url = p.attributes?.url || null;
-            return (
-              <circle
-                key={p.key}
-                cx={pos.x}
-                cy={pos.y}
-                r={size}
-                fill={color}
-                stroke={isProteinHighlighted(p) ? "#FFD700" : "none"}
-                strokeWidth={isProteinHighlighted(p) ? 3 : 0}
-                style={{ cursor: url ? "pointer" : "default" }}
-                onMouseEnter={() => setHover({ type: "protein", node: p })}
-                onMouseLeave={() => setHover(null)}
-                onClick={() => url && window.open(url, "_blank")}
-              />
-            );
-          })}
+              const pos = proteinPositions.get(p.key);
+              const size = Number(p.attributes?.size ?? 6);
+              const color = p.attributes?.color || "#9DD6FB";
+              const url = p.attributes?.url || null;
+              return (
+                <circle
+                  key={p.key}
+                  cx={pos.x}
+                  cy={pos.y}
+                  r={size}
+                  fill={color}
+                  stroke={isProteinHighlighted(p) ? "#FFD700" : "none"}
+                  strokeWidth={isProteinHighlighted(p) ? 3 : 0}
+                  style={{ cursor: url ? "pointer" : "default" }}
+                  onMouseEnter={() => setHover({ type: "protein", node: p })}
+                  onMouseLeave={() => setHover(null)}
+                  onClick={() => url && window.open(url, "_blank")}
+                  data-key={p.key}
+                  data-label={p.attributes?.label}
+                />
+              );
+            })}
         </g>
       </svg>
 
