@@ -85,6 +85,12 @@ database, the organism and network pages fail. Pull request #69 adds the missing
 `0009` migration. Until it is merged, run
 `python backend/manage.py makemigrations proteins` locally and do not commit the result.
 
+The team's own setup guide deletes `00*.py` from the `proteins`, `favit` and `references`
+migration folders, regenerates them, and rebuilds the database from scratch. So migration files
+differ between machines, and the live database may not match the committed ones. Before running
+`migrate` on any existing database, compare `python backend/manage.py showmigrations` with the
+files. Never commit the deleted or regenerated files as part of another change.
+
 After changing a model, commit its migration in the same pull request.
 Check with `python backend/manage.py makemigrations --check --dry-run`.
 
@@ -134,7 +140,12 @@ It also calls NCBI Entrez, UniProt, JASPAR and OrthoDB.
   for an import. **Never change the input data in the spreadsheets.** The maintainer manages it
   elsewhere. If an import exposes a data problem, report it instead of fixing the source.
 - Imports are run on a local computer first, because the AWS machine has limited compute. The
-  result is then uploaded to AWS.
+  result is then uploaded to AWS (see "Deployment").
+- `satellite_binders_database.xlsx` is the maintainer's Google Sheet, downloaded and renamed.
+  `TFs_summary_ENR.csv` has one motif per row, with gene and taxonomy ID, and one column per repeat.
+  `TFs_summary_Qscore.csv` has motif IDs only, so genes are looked up through the ENR file.
+- A first import downloads a lot and is slow. The team keeps a copy of the cache folder in a private
+  S3 bucket; ask the maintainer for access.
 
 ## Search
 
@@ -155,17 +166,38 @@ What the code shows:
 - `aws.py` looks like an older setup, though `config/wsgi.py` still defaults to it. `production.py`
   and the `Procfile` are FPbase's Heroku configuration and appear unused.
 
-From the maintainer: the site runs on an Ubuntu virtual machine on AWS, controlled over SSH.
-Nothing in the repository deploys code, so do not assume that merging to `main` changes the live site.
+Nothing in the repository deploys code, so merging to `main` does not change the live site. The rest of
+this section comes from the maintainer and the team's internal setup guide (a private Google Doc). Get
+server addresses, logins and keys from the maintainer, and keep them out of this repository.
 
-- **[confirm]** The exact steps that put new code and an imported database on the server, whether
-  migrations are run by hand, and whether `ec2.py` is the settings module in use.
+The site runs on one Ubuntu virtual machine on AWS, reached over SSH. Code is in `/data/repeatome`, input
+files in `/data/repeatome_data`, logs in `/data/log`, and PostgreSQL 16 stores its data in `/data2/pgdata`.
+The settings module is `config.settings.ec2`. Deployment is done by hand:
+
+1. Put the code in `/data/repeatome` with git, and activate the conda environment `repeatome`.
+2. If `requirements_p13_ubuntu.txt` changed, install it. Run `pnpm install` for the frontend packages.
+3. To replace the data: `pg_dump` the local database to a dated `.sql` file, copy it to the server with
+   `scp`, drop and recreate the `repeatome` database there, and load the file with `psql -f`.
+4. Stop the running `manage.py runserver` processes, then start Django again in the background with
+   `nohup`, logging to `/data/log/run_django.txt`. Set `DJANGO_ACCOUNT_ALLOW_REGISTRATION=FALSE` to
+   keep signup closed; it is open if the variable is missing.
+
+**Step 3 replaces everything, including accounts, collections and favorites created on the live site**,
+with whatever is in the local copy. The guide has no backup step, so dump the live database first
+and check that the file is complete before dropping anything.
+
+- **[confirm]** Which repository the server uses. The guide clones a team member's copy, not this one.
+- **[confirm]** How the frontend bundles are built on the server. The guide says not to run the build
+  step it lists, and its section on starting the Node server is empty.
+- **[confirm]** Whether repeatome.org points at this machine. The load balancer, domain and HTTPS
+  sections of the guide are empty.
 - **[confirm]** Backups. A copy of the database is on a team member's computer, and a backup file on
   Google Drive is planned. Until a restorable backup is confirmed, treat the live database as having none.
 
 ## Working rules
 
-- Branch from `main` and open a pull request. The history shows work on `carissa` and `isabel`
+- Branch from `main` and open a pull request. Direct commits to `main` are blocked, and a colleague
+  reviews and merges. The history shows work on `carissa` and `isabel`
   merged into `main`. The README mentions a `develop` branch, which does not exist.
 - `config/settings/isabel.py` and `carissa.py` are personal settings. Do not edit them for general
   changes. When you add a setting, add it to `base.py` with a safe default.
