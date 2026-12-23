@@ -130,7 +130,11 @@ It also calls NCBI Entrez, UniProt, JASPAR and OrthoDB.
 - A later `update` can give a new protein or repeat a different `universal_id` from existing
   members of its ortholog group, because `connect_proteins` and `connect_repeats` skip records
   that already have one without reusing it.
-- **[confirm]** Where the master copies of the input files live, and who may change them.
+- The master spreadsheets are on Google Drive, edited by hand in the browser and downloaded as files
+  for an import. **Never change the input data in the spreadsheets.** The maintainer manages it
+  elsewhere. If an import exposes a data problem, report it instead of fixing the source.
+- Imports are run on a local computer first, because the AWS machine has limited compute. The
+  result is then uploaded to AWS.
 
 ## Search
 
@@ -151,12 +155,13 @@ What the code shows:
 - `aws.py` looks like an older setup, though `config/wsgi.py` still defaults to it. `production.py`
   and the `Procfile` are FPbase's Heroku configuration and appear unused.
 
-Nothing in the repository deploys code. Merging to `main` is not known to change the live site.
+From the maintainer: the site runs on an Ubuntu virtual machine on AWS, controlled over SSH.
+Nothing in the repository deploys code, so do not assume that merging to `main` changes the live site.
 
-- **[confirm]** Which instance serves repeatome.org, and whether `ec2.py` is its settings module.
-- **[confirm]** How new code reaches it, who does that, and whether migrations are run by hand.
-- **[confirm]** Whether imports run on the server, or on a laptop and are then copied over.
-- **[confirm]** Whether the database is backed up, and how to restore it.
+- **[confirm]** The exact steps that put new code and an imported database on the server, whether
+  migrations are run by hand, and whether `ec2.py` is the settings module in use.
+- **[confirm]** Backups. A copy of the database is on a team member's computer, and a backup file on
+  Google Drive is planned. Until a restorable backup is confirmed, treat the live database as having none.
 
 ## Working rules
 
@@ -168,4 +173,4 @@ Nothing in the repository deploys code. Merging to `main` is not known to change
   environment with `env(...)`, and do not copy literal values from existing settings files.
 - Do not change anything on AWS, or run anything against the live database, without being asked.
 - After changing `packages/*/src`, run the frontend build. Do not hand-edit `packages/src/`.
-- **[confirm]** Anything else that must never be changed, such as public URLs or identifiers cited in papers.
+- Apart from the input spreadsheets, the maintainer is open to most changes to the code.
